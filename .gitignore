@@ -1,0 +1,15 @@
+.env*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+node_modules/
+dist/
+target/
+apps/desktop/src-tauri/gen/
+.gradle/
+.kotlin/
+.idea/
+local.properties
+apps/android/**/build/
