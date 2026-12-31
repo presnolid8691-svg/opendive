@@ -29,3 +29,5 @@ mod tests {
     }
 }
 pub mod os_traits;
+pub mod pairing;
+pub mod voice;

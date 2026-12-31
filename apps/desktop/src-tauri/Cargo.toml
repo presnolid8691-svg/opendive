@@ -5,8 +5,10 @@ edition.workspace = true
 
 [dependencies]
 opendive-core = { path = "../../../crates/opendive-core" }
-
 [target.'cfg(windows)'.dependencies]
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+mdns-sd = "0.13"
+if-addrs = "0.13"
 tauri = "2"
 
 [target.'cfg(windows)'.build-dependencies]

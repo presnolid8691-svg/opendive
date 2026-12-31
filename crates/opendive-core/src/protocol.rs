@@ -3,7 +3,7 @@ use crate::{safety::Tier, AgentState};
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Envelope {
     #[serde(deserialize_with = "version")]
     v: u8,
@@ -43,7 +43,7 @@ impl Envelope {
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", content = "payload", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Message {
     PairHandshake {
@@ -61,6 +61,8 @@ pub enum Message {
         data_b64: String,
     },
     AudioBargeIn {},
+    VoiceStart {},
+    VoiceStop {},
     AgentState {
         state: AgentState,
     },
@@ -74,7 +76,7 @@ pub enum Message {
     },
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Codec {
     Pcm,
@@ -142,6 +144,8 @@ mod tests {
                 data_b64: "AAA=".into(),
             },
             AudioBargeIn {},
+            VoiceStart {},
+            VoiceStop {},
             AgentState {
                 state: crate::AgentState::WaitingApproval,
             },
