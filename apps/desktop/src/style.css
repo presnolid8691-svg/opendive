@@ -1,1 +1,85 @@
 @import "tailwindcss";
+
+:root {
+  font-family: "Segoe UI", sans-serif;
+  background: transparent;
+}
+main {
+  color-scheme: dark;
+}
+body {
+  background: transparent;
+}
+button,
+input:not([type="checkbox"]),
+select {
+  background: #16313e;
+  border: 1px solid #2a4651;
+  border-radius: 12px;
+  padding: 9px 13px;
+}
+label {
+  display: block;
+  font-size: 14px;
+}
+input:not([type="checkbox"]),
+select {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+input {
+  accent-color: #5eead4;
+}
+button {
+  cursor: pointer;
+}
+button:hover {
+  filter: brightness(1.2);
+}
+.primary,
+.mark[aria-pressed="true"] {
+  background: #5eead4;
+  color: #052125;
+  font-weight: 600;
+}
+p {
+  color: #b8ced5;
+  line-height: 1.55;
+}
+[role="alert"] {
+  color: #fda4af;
+}
+.orb {
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border: 1px solid #7ee8db;
+  background: radial-gradient(circle at 30% 25%, #42c8c1, #105a77 65%, #122936);
+  box-shadow: 0 0 22px #2dd4bf44;
+}
+.orb i {
+  width: 3px;
+  border-radius: 5px;
+  background: #e0fffb;
+}
+.orb:disabled {
+  cursor: default;
+}
+.mark {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 1px solid #5eead4;
+  border-radius: 5px;
+  font: bold 11px monospace;
+  padding: 2px 4px;
+  color: white;
+}
+.mark[aria-pressed="true"] {
+  z-index: 1;
+}

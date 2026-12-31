@@ -10,12 +10,60 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "OpenDive", "width": 480, "height": 400 }],
-    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" }
+    "windows": [
+      {
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "shadow": false,
+        "label": "main",
+        "title": "OpenDive",
+        "width": 460,
+        "height": 620,
+        "center": true
+      },
+      {
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "shadow": false,
+        "label": "overlay",
+        "url": "index.html?overlay",
+        "visible": false,
+        "focus": false,
+        "focusable": false,
+        "skipTaskbar": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost",
+      "capabilities": [
+        {
+          "identifier": "local-hud",
+          "windows": [
+            "main",
+            "overlay"
+          ],
+          "permissions": [
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:window:allow-start-dragging",
+            "core:window:allow-close"
+          ]
+        }
+      ]
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/icon.ico", "icons/icon.png"]
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
   }
 }
