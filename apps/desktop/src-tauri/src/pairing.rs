@@ -99,7 +99,7 @@ pub(super) async fn pair(window: WebviewWindow, host: Ipv4Addr) -> Reply<(String
     let token = CancellationToken::new();
     {
         let hub = app.state::<Hub>();
-        let mut c = hub.0.lock().map_err(err)?;
+        let mut c = hub.inner().0.lock().map_err(err)?;
         if c.link.is_some() {
             return Err("Already pairing or connected".into());
         }
@@ -107,13 +107,13 @@ pub(super) async fn pair(window: WebviewWindow, host: Ipv4Addr) -> Reply<(String
     }
     tauri::async_runtime::spawn(async move {
         let paired = tokio::select! {
-        _=token.cancelled()=>return,
-        result=server.accept()=>result,
+            _ = token.cancelled() => return,
+            result = server.accept() => result,
         };
         drop(ad);
         if let Ok(mut peer) = paired {
             let (tx, mut rx) = mpsc::channel(64);
-            if let Ok(mut c) = app.state::<Hub>().0.lock() {
+            if let Ok(mut c) = app.state::<Hub>().inner().0.lock() {
                 if token.is_cancelled() {
                     return;
                 }
@@ -122,22 +122,26 @@ pub(super) async fn pair(window: WebviewWindow, host: Ipv4Addr) -> Reply<(String
             }
             loop {
                 tokio::select! {
-                biased;
-                _=token.cancelled()=>{
-                let _=peer.send(Message::ActionApprovalResponse{action_id:String::new(),decision:Decision::KillAll}).await;
-                return
-                }
-                incoming=peer.receive()=>match incoming{
-                Ok(msg)=>dispatch(&app,msg),
-                Err(_)=>break,
-                },
-                outgoing=rx.recv()=>if let Some(msg)=outgoing{
-                if peer.send(msg).await.is_err(){break}
-                }else{break}
+                    biased;
+                    _ = token.cancelled() => {
+                        let _ = peer.send(Message::ActionApprovalResponse {
+                            action_id: String::new(),
+                            decision: Decision::KillAll,
+                        }).await;
+                        return
+                    }
+                    outgoing = rx.recv() => {
+                        let Some(msg) = outgoing else { break };
+                        if peer.send(msg).await.is_err() { break }
+                    }
+                    incoming = peer.receive() => match incoming {
+                        Ok(msg) => dispatch(&app, msg),
+                        Err(_) => break,
+                    },
                 }
             }
         }
-        if let Ok(mut c) = app.state::<Hub>().0.lock() {
+        if let Ok(mut c) = app.state::<Hub>().inner().0.lock() {
             if token.is_cancelled() {
                 return;
             }
@@ -150,7 +154,7 @@ pub(super) async fn pair(window: WebviewWindow, host: Ipv4Addr) -> Reply<(String
                 let _ = app.emit_to("main", "voice-status", "Off");
             }
             let _ = app.emit_to("main", "link", "Disconnected");
-        }
+        };
     });
     Ok((qr, discovery))
 }
@@ -205,7 +209,10 @@ pub(super) fn media(window: WebviewWindow, msg: Message) -> Reply<()> {
 }
 fn route(app: &AppHandle, msg: Message, remote: bool) -> Reply<()> {
     let hub = app.state::<Hub>();
-    let mut c = hub.0.lock().map_err(err)?;
+    let mut c = hub.inner().0.lock().map_err(err)?;
+    if remote && c.peer.is_none() {
+        return Err("Companion disconnected".into());
+    }
     match msg {
         Message::VoiceStart {} => {
             if c.voice.is_some() {
@@ -238,10 +245,11 @@ fn route(app: &AppHandle, msg: Message, remote: bool) -> Reply<()> {
                     }
                 });
                 tokio::select! {
-                _=stop.cancelled()=>return,
-                _=relay=>{}
+                    biased;
+                    _ = stop.cancelled() => return,
+                    _ = relay => {}
                 }
-                if let Ok(mut c) = app.state::<Hub>().0.lock() {
+                if let Ok(mut c) = app.state::<Hub>().inner().0.lock() {
                     if stop.is_cancelled() {
                         return;
                     }
@@ -250,10 +258,13 @@ fn route(app: &AppHandle, msg: Message, remote: bool) -> Reply<()> {
                         let _ = tx.try_send(Message::VoiceStop {});
                     }
                     let _ = app.emit_to("main", "voice-status", "Live connection ended");
-                }
+                };
             });
         }
         Message::VoiceStop {} => {
+            if remote && !c.voice.as_ref().is_some_and(|s| s.remote) {
+                return Ok(());
+            }
             if let Some(s) = c.voice.take() {
                 s.stop.cancel();
                 if s.remote {

@@ -17,6 +17,7 @@ class Audio(private val bridge: Bridge) {
     private var playingUntil = 0L
     private var track: AudioTrack? = null
     private var recorder: AudioRecord? = null
+    private var capture: Job? = null
     private var echo: AcousticEchoCanceler? = null
 
     @SuppressLint("MissingPermission")
@@ -27,7 +28,7 @@ class Audio(private val bridge: Bridge) {
             encoding, max(3200, AudioRecord.getMinBufferSize(16000, mono, encoding)))
         recorder = mic
         if (AcousticEchoCanceler.isAvailable()) {
-            echo = AcousticEchoCanceler.create(mic.audioSessionId)?.apply { enabled = true }
+            echo = AcousticEchoCanceler.create(mic.audioSessionId)?.apply { setEnabled(true) }
         }
         val speaker = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -53,12 +54,13 @@ class Audio(private val bridge: Bridge) {
                 }
             }
         }
-        scope.launch {
+        capture = scope.launch {
             val samples = ShortArray(320)
             var loudFrames = 0
             try {
                 while (isActive) {
                     val n = mic.read(samples, 0, samples.size)
+                    if (!isActive) break
                     check(n > 0)
                     var power = 0L
                     val bytes = ByteArray(n * 2)
@@ -75,10 +77,9 @@ class Audio(private val bridge: Bridge) {
                 }
             } catch (_: Exception) {
                 if (isActive) onFailure()
-            } finally {
-                mic.release()
             }
         }
+        capture?.invokeOnCompletion { mic.release() }
     }
 
     @Synchronized fun play(data: ByteArray) {
@@ -101,6 +102,9 @@ class Audio(private val bridge: Bridge) {
         scope.cancel()
         queue.close()
         runCatching { recorder?.stop() }
+        // Capture owns release once launched, even if cancelled before its first read.
+        if (capture == null) recorder?.release()
+        recorder = null
         echo?.release()
         track?.release()
         track = null

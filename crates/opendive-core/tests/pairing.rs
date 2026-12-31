@@ -104,3 +104,17 @@ async fn one_use_pinned_wss_approval() {
         .await
         .is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn expired_qr_closes_listener() {
+    let server = Pairing::bind(Ipv4Addr::LOCALHOST).await.unwrap();
+    let port = server.invite.port;
+    tokio::time::advance(std::time::Duration::from_secs(121)).await;
+    assert!(matches!(
+        server.accept().await,
+        Err(opendive_core::pairing::Error::Expired)
+    ));
+    assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+        .await
+        .is_err());
+}
