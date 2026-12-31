@@ -135,6 +135,11 @@ fn process(window: WebviewWindow, req: Request) -> Reply<Response> {
                 return Err(stopped.into());
             }
             let image = Desktop.capture(scene.bounds).map_err(err)?;
+            if unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize
+                != scene.window
+            {
+                return Err(stopped.into());
+            }
             let mut saved = state.scene.lock().map_err(err)?;
             if token.is_cancelled() {
                 return Err(stopped.into());
@@ -154,7 +159,13 @@ fn process(window: WebviewWindow, req: Request) -> Reply<Response> {
                     Action::Type(s) => format!("Type {} characters", s.chars().count()),
                     other => format!("{other:?}"),
                 };
-                let summary = format!("{verb} on #{mark} · {}", plan.target.label);
+                let summary = match (&plan.action, &plan.end) {
+                    (Action::Drag(id), Some(end)) => format!(
+                        "Drag #{mark} · {} to #{id} · {}",
+                        plan.target.label, end.label
+                    ),
+                    _ => format!("{verb} on #{mark} · {}", plan.target.label),
+                };
                 session.request(plan.effect(), plan, &summary)
             }
             Request::Respond { id, approve } => session.respond(

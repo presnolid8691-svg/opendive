@@ -109,6 +109,7 @@ impl Input for Desktop {
                     Action::Double => click(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
                     Action::Type(text) => {
                         sleep(Duration::from_millis(80));
+                        crate::win_uia::verify_focus(plan)?;
                         for unit in text.encode_utf16() {
                             check()?;
                             inject(&[key(unit, KEYBD_EVENT_FLAGS(0)), key(unit, KEYEVENTF_KEYUP)])?;

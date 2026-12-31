@@ -38,6 +38,8 @@ pub enum Effect {
     Install,
     Shell,
     Delete,
+    UnverifiedInput,
+    DragDrop,
     Credentials,
     Payment,
 }
@@ -47,8 +49,8 @@ impl Effect {
         match self {
             Screen | Accessibility | Recall => Tier::Observe,
             Focus | Scroll | Move | TypeNonSensitive | ReversibleClick => Tier::Input,
-            ModifyFile | Send | Submit | Install => Tier::Change,
-            Shell | Delete | Credentials | Payment => Tier::Sensitive,
+            DragDrop | ModifyFile | Send | Submit | Install => Tier::Change,
+            UnverifiedInput | Shell | Delete | Credentials | Payment => Tier::Sensitive,
         }
     }
 }

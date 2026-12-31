@@ -55,8 +55,16 @@ impl Rect {
     pub fn clip(self, other: Self) -> Option<Self> {
         let x = self.x.max(other.x);
         let y = self.y.max(other.y);
-        let w = (self.x + self.w).min(other.x + other.w) - x;
-        let h = (self.y + self.h).min(other.y + other.h) - y;
+        let w = self
+            .x
+            .saturating_add(self.w)
+            .min(other.x.saturating_add(other.w))
+            .saturating_sub(x);
+        let h = self
+            .y
+            .saturating_add(self.h)
+            .min(other.y.saturating_add(other.h))
+            .saturating_sub(y);
         (w > 0 && h > 0).then_some(Self { x, y, w, h })
     }
 }
@@ -154,16 +162,172 @@ impl Plan {
         }
         match self.action {
             Action::Scroll(_) => Effect::Scroll,
-            Action::Type(_) => Effect::Shell,
-            Action::Drag(_) => Effect::ModifyFile,
+            Action::Type(_) => Effect::UnverifiedInput,
+            Action::Drag(_) => Effect::DragDrop,
             _ => {
                 let name = self.target.label.to_lowercase();
                 if ["send", "submit", "install", "save"].contains(&name.as_str()) {
                     Effect::Submit
                 } else {
-                    Effect::Delete
+                    Effect::UnverifiedInput
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::safety::{Outcome, Session, Tier};
+    use std::{
+        cell::{Cell, RefCell},
+        collections::HashMap,
+    };
+
+    #[derive(Default)]
+    struct MockVault(RefCell<HashMap<String, String>>);
+    impl Vault for MockVault {
+        fn read(&self, k: &str) -> Result<Option<String>> {
+            Ok(self.0.borrow().get(k).cloned())
+        }
+        fn write(&self, k: &str, v: &str) -> Result<()> {
+            self.0.borrow_mut().insert(k.into(), v.into());
+            Ok(())
+        }
+    }
+    #[tokio::test]
+    async fn only_store_after_validation() -> Result<()> {
+        let vault = MockVault::default();
+        let key = "mock-provider-key";
+        assert!(enroll(&vault, key, true, async { Err(Error::Network) })
+            .await
+            .is_err());
+        assert!(vault.0.borrow().is_empty());
+        enroll(&vault, key, true, async { Ok(()) }).await?;
+        assert_eq!(vault.read("gemini")?.as_deref(), Some(key));
+        assert_eq!(vault.read("ollama")?.as_deref(), Some("enabled"));
+        assert!(enroll(&vault, "", false, async { Ok(()) }).await.is_err());
+        assert_eq!(vault.read("gemini")?.as_deref(), Some(key));
+        Ok(())
+    }
+    struct MockDesktop {
+        scene: Scene,
+        sends: Cell<usize>,
+    }
+    impl Accessibility for MockDesktop {
+        fn scan(&self) -> Result<Scene> {
+            Ok(self.scene.clone())
+        }
+    }
+    impl Screen for MockDesktop {
+        fn capture(&self, b: Rect) -> Result<String> {
+            if b != self.scene.bounds {
+                return Err(Error::Capture);
+            }
+            Ok("frame".into())
+        }
+    }
+    impl Input for MockDesktop {
+        fn send(&self, _: &Plan, _: &CancellationToken) -> Result<()> {
+            self.sends.set(self.sends.get() + 1);
+            Ok(())
+        }
+    }
+    fn mock() -> MockDesktop {
+        let bounds = Rect {
+            x: -300,
+            y: 0,
+            w: 300,
+            h: 400,
+        };
+        let a = Mark {
+            label: "Send".into(),
+            rect: Rect {
+                x: -300,
+                y: 120,
+                w: 100,
+                h: 40,
+            },
+            sensitive: false,
+        };
+        let b = Mark {
+            label: "Password".into(),
+            rect: Rect { x: -100, ..a.rect },
+            sensitive: true,
+        };
+        MockDesktop {
+            scene: Scene {
+                window: 4,
+                bounds,
+                marks: vec![a, b],
+            },
+            sends: Cell::new(0),
+        }
+    }
+    #[test]
+    fn marked_actions() -> Result<()> {
+        let d = mock();
+        let s = d.scan()?;
+        assert_eq!(d.capture(s.bounds)?, "frame");
+        assert_eq!(
+            s.ground(1, Action::Drag(2))?
+                .end
+                .ok_or(Error::Target)?
+                .rect
+                .center(),
+            (-50, 140)
+        );
+        for a in [
+            Action::Left,
+            Action::Double,
+            Action::Right,
+            Action::Scroll(-3),
+            Action::Type("λ".into()),
+            Action::Drag(2),
+        ] {
+            let p = s.ground(1, a)?;
+            let tier = p.effect().tier();
+            assert_eq!(
+                tier,
+                match p.action {
+                    Action::Scroll(_) => Tier::Input,
+                    Action::Type(_) | Action::Drag(_) => Tier::Sensitive,
+                    _ => Tier::Change,
+                }
+            );
+        }
+        for a in [
+            Action::Scroll(0),
+            Action::Scroll(i32::MIN),
+            Action::Drag(1),
+            Action::Drag(3),
+            Action::Type("a\n".into()),
+        ] {
+            assert!(s.ground(1, a).is_err())
+        }
+        assert!(s.ground(0, Action::Left).is_err());
+        Ok(())
+    }
+    #[test]
+    fn stale_and_killed_actions_never_dispatch() -> Result<()> {
+        let mut d = mock();
+        let mut session = Session::new(|| {});
+        let token = session.cancellation();
+        let p = d.scan()?.ground(1, Action::Scroll(1))?;
+        let Ok(Outcome::HighlightThenExecute(p)) = session.request(p.effect(), p, "scroll") else {
+            panic!()
+        };
+        p.execute(&d, &token)?;
+        d.scene.window += 1;
+        assert!(p.execute(&d, &token).is_err());
+        d.scene.window -= 1;
+        d.scene.marks[0].rect.x += 1;
+        assert!(p.execute(&d, &token).is_err());
+        d.scene.marks[0].rect.x -= 1;
+        session.kill();
+        assert!(p.execute(&d, &token).is_err());
+        assert_eq!(d.sends.get(), 1);
+        Ok(())
     }
 }

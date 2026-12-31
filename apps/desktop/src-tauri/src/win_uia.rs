@@ -117,3 +117,29 @@ impl Accessibility for Desktop {
         }
     }
 }
+
+// A click may change focus within the same HWND. Don't type into a different field.
+pub fn verify_focus(plan: &Plan) -> Result<()> {
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED)
+            .ok()
+            .map_err(|_| Error::Target)?;
+        let _guard = Apartment;
+        let api: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            .map_err(|_| Error::Target)?;
+        let field = api.GetFocusedElement().map_err(|_| Error::Target)?;
+        let bounds = field
+            .CurrentBoundingRectangle()
+            .map_err(|_| Error::Target)?;
+        let protected = field
+            .CurrentIsPassword()
+            .map_err(|_| Error::Target)?
+            .as_bool();
+        if rect(bounds).clip(plan.scene.bounds) != Some(plan.target.rect)
+            || protected != plan.target.sensitive
+        {
+            return Err(Error::Target);
+        }
+        Ok(())
+    }
+}
