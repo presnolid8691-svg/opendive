@@ -17,6 +17,10 @@ use std::{
 };
 use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 
+#[path = "pairing.rs"]
+mod pairing;
+use opendive_core::protocol::Message;
+use pairing::Hub;
 pub struct Desktop;
 type Reply<T> = Result<T, String>;
 fn err(e: impl ToString) -> String {
@@ -72,6 +76,7 @@ fn painted(window: WebviewWindow, state: State<Control>) {
 }
 
 fn stop_all(app: &tauri::AppHandle) {
+    app.state::<Hub>().stop();
     app.state::<Control>().stop();
     if let Some(layer) = app.get_webview_window("overlay") {
         let _ = layer.hide();
@@ -179,8 +184,18 @@ fn process(window: WebviewWindow, req: Request) -> Reply<Response> {
             Request::Scan => return Err(stopped.into()),
         }
         .map_err(err)?;
+        if let Outcome::Denied | Outcome::HighlightThenExecute(_) = &outcome {
+            let _ = window.state::<Hub>().send(Message::AgentState {
+                state: opendive_core::AgentState::Idle,
+            });
+        }
         match outcome {
-            Outcome::Pending(a) => return Ok(Response::Confirm(a)),
+            Outcome::Pending(a) => {
+                let _ = window
+                    .state::<Hub>()
+                    .send(Message::ActionApprovalRequest(a.clone()));
+                return Ok(Response::Confirm(a));
+            }
             Outcome::HighlightThenExecute(p) => (p, session.cancellation()),
             _ => return Ok(Response::Done),
         }
@@ -245,6 +260,7 @@ async fn control(window: WebviewWindow, req: Request) -> Reply<Response> {
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .manage(Control::default())
+        .manage(Hub::default())
         .setup(|app| {
             let layer = app.get_webview_window("overlay").ok_or("Missing overlay")?;
             layer.set_ignore_cursor_events(true)?;
@@ -267,6 +283,7 @@ pub fn run() -> tauri::Result<()> {
         })
         .on_window_event(|w, event| {
             if w.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                w.state::<Hub>().stop();
                 w.state::<Control>().stop();
                 w.app_handle().exit(0)
             }
@@ -277,6 +294,9 @@ pub fn run() -> tauri::Result<()> {
             control,
             painted,
             stop,
+            pairing::addresses,
+            pairing::pair,
+            pairing::media,
             vault::setup_key
         ])
         .run(tauri::generate_context!())

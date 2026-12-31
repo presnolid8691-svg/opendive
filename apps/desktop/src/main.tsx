@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./style.css";
+import { media, Voice, type Playback } from "./voice";
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Preview = [Rect, Rect, Rect | null, string];
@@ -279,6 +280,45 @@ function Hud() {
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
   const generation = useRef(0);
+  const voice = useRef<Voice | undefined>(undefined);
+  const [mic, setMic] = useState("Off");
+  const [addresses, setAddresses] = useState<string[]>([]);
+  const [host, setHost] = useState("");
+  const [link, setLink] = useState("Disconnected");
+  const [qr, setQr] = useState("");
+  const [incoming, receive] = useState("");
+  const [remote, finish] = useState<[string,string|null]>();
+  const closeMic = () => {
+    voice.current?.close();
+    voice.current = undefined;
+  };
+  const toggle = async () => {
+    fail("");
+    try {
+      if (mic === "Phone" || voice.current) {
+        closeMic();
+        await media("VOICE_STOP");
+        setMic("Off");
+      } else {
+        const session = new Voice();
+        voice.current = session;
+        setMic("Starting");
+        await session.start();
+      }
+    } catch (e) {
+      closeMic();
+      setMic("Off");
+      fail(String(e));
+    }
+  };
+  const pair = async () => {
+    fail("");
+    try {
+      const [svg, discovery] = await invoke<[string,boolean]>("pair", {host});
+      setLink(discovery ? "Scan within 2 minutes" : "Discovery unavailable · scan within 2 minutes");
+      setQr("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg));
+    } catch (e) { fail(String(e)); }
+  };
   const idle = () => {
     generation.current++;
     snapshot(undefined);
@@ -296,13 +336,44 @@ function Hud() {
         else show("Setup");
       })
       .catch((e) => fail(String(e)));
+    void invoke<string[]>("addresses").then((list) => {
+      setAddresses(list);
+      setHost(list[0] ?? "");
+    }).catch((e) => fail(String(e)));
+    const subs = [
+      listen<Playback>("playback", (e) => voice.current?.play(e.payload)),
+      listen<string>("voice-status", ({payload}) => {
+        if (payload !== "Desktop") closeMic();
+        setMic(payload);
+      }),
+      listen<string>("link", ({payload}) => {
+        setLink(payload);
+        setQr("");
+        receive("");
+      }),
+      listen<string>("incoming-text", (e) => receive(e.payload)),
+      listen<[string,string|null]>("remote-result", (e) => finish(e.payload)),
+    ];
     const off = listen("stopped", () => {
+      closeMic();
+      setMic("Off");
+      setQr("");
+      setLink("Disconnected");
+      receive("");
       if (generation.current > 0) idle();
     });
     return () => {
+      closeMic();
+      subs.forEach((sub) => void sub.then((fn) => fn()));
       void off.then((fn) => fn());
     };
   }, []);
+  useEffect(() => {
+    if (!remote || remote[0] !== approval?.action_id) return;
+    if (remote[1]) fail(remote[1]);
+    else idle();
+    finish(undefined);
+  }, [remote,approval]);
   useEffect(() => {
     if (!approval) return;
     const timer = setTimeout(() => void invoke("stop"), approval.timeout_ms);
@@ -356,11 +427,11 @@ function Hud() {
               : busy
                 ? "Working"
                 : small
-                  ? "Idle · Mic off"
+                  ? mic === "Off" ? "Idle · Mic off" : mic
                   : page}
           </div>
         </div>
-        {page === "Controls" && (
+        {(page === "Controls" || (small && mic !== "Off")) && (
           <button onClick={() => void invoke("stop")}>Stop</button>
         )}
         <button
@@ -410,7 +481,40 @@ function Hud() {
         ) : shot ? (
           <Targets shot={shot} run={run} />
         ) : (
-          <section className="space-y-6 pt-6">
+          <section className="space-y-4 pb-4">
+            <div className="flex items-center justify-between">
+              <strong>Gemini Live · {mic}</strong>
+              <button className="primary" onClick={() => void toggle()}>
+                {["Desktop","Phone","Starting"].includes(mic) ? "Mute" : "Talk"}
+              </button>
+            </div>
+            <h2 className="font-semibold">Android companion · {link}</h2>
+            {qr ? (
+              <>
+                <img className="mx-auto w-full" src={qr} alt="Private one-time pairing code" />
+                <p>Scan only with your phone. Stop revokes access.</p>
+              </>
+            ) : link === "Connected" ? (
+              <div className="space-y-2">
+                <button onClick={() => void navigator.clipboard.readText()
+                  .then((text) => media("CLIPBOARD_SYNC",{text})).catch((e) => fail(String(e)))}>
+                  Send clipboard to phone
+                </button>
+                {incoming && <>
+                  <p className="break-all line-clamp-3">{incoming}</p>
+                  <button onClick={() => void navigator.clipboard.writeText(incoming)
+                    .then(() => receive("")).catch((e) => fail(String(e)))}>Copy from phone</button>
+                </>}
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                <select aria-label="Private LAN address" value={host} onChange={(e) => setHost(e.target.value)}>
+                  {!addresses.length && <option>No LAN address</option>}
+                  {addresses.map((ip) => <option key={ip}>{ip}</option>)}
+                </select>
+                <button className="shrink-0" disabled={!host} onClick={() => void pair()}>Pair phone</button>
+              </div>
+            )}
             <h1 className="text-3xl font-semibold">Foreground control</h1>
             <p>
               Place the app you want to control directly behind OpenDive. The
@@ -420,8 +524,8 @@ function Hud() {
             <button className="primary w-full" onClick={() => void run("Scan")}>
               Scan foreground window
             </button>
-            <p>Previews stay on this device. Voice streaming is off.</p>
-            <button onClick={() => show("Setup")}>Replace Gemini key</button>
+            <p>Screen previews stay here. Paired phones can review action summaries.</p>
+            {link === "Disconnected" && mic === "Off" && <button onClick={() => show("Setup")}>Replace Gemini key</button>}
           </section>
         ))}
       {error && <p role="alert">{error}</p>}
