@@ -1,0 +1,44 @@
+name: OpenDive Release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: opendive-windows-nsis
+      - uses: actions/download-artifact@v6
+        with:
+          name: opendive-android-release
+      - name: Sign and verify Android APK
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -eu
+          : "${KEYSTORE:?Missing ANDROID_KEYSTORE_BASE64}" "${PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
+          store="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$store"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$store" --ks-pass env:PASSWORD --ks-key-alias opendive \
+            --out OpenDive.apk app-release-unsigned.apk
+          "$signer" verify OpenDive.apk
+      - name: Publish both installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ./*.exe OpenDive.apk \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

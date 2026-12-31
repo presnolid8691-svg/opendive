@@ -1,5 +1,9 @@
 name: OpenDive CI
-on: [push, pull_request]
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -53,9 +57,15 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v5
-      - run: ./gradlew :app:assembleDebug
+      - run: ./gradlew :app:assembleDebug :app:assembleRelease
       - uses: actions/upload-artifact@v6
         with:
           name: opendive-android-debug
           path: apps/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: github.ref_type == 'tag'
+        with:
+          name: opendive-android-release
+          path: apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
